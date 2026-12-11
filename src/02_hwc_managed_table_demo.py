@@ -32,11 +32,16 @@ db_existed = DB in [d.name for d in spark.catalog.listDatabases()]
 
 try:
     hwc.executeUpdate("CREATE DATABASE IF NOT EXISTS {}".format(DB))
-    hwc.dropTable(FQ_TABLE, True, True)          # ifExists=True, purge=True
+
+    # IMPORTANT: hwc.createTable(name) creates the table in the session's *current*
+    # database and does not parse "db.table". Point the HWC session at our database first,
+    # then use the unqualified table name for the HWC table-builder / drop calls.
+    hwc.setDatabase(DB)
+    hwc.dropTable(TABLE, True, True)             # ifExists=True, purge=True
 
     # 1. Create a managed (transactional/ACID ORC) table.
     #    Option A: builder API
-    (hwc.createTable(FQ_TABLE)
+    (hwc.createTable(TABLE)
         .ifNotExists()
         .column("id", "int")
         .column("name", "string")
@@ -45,6 +50,10 @@ try:
     #    hwc.executeUpdate("CREATE TABLE {} (id INT, name STRING) STORED AS ORC "
     #                      "TBLPROPERTIES ('transactional'='true')".format(FQ_TABLE))
     print("Created managed table {}".format(FQ_TABLE))
+
+    # Verify the table landed in our database
+    print("--- tables in {} ---".format(DB))
+    hwc.showTables().show()
 
     # 2a. Insert a row with SQL (executed in Hive via HiveServer2)
     hwc.executeUpdate("INSERT INTO {} VALUES (1, 'alice')".format(FQ_TABLE))
@@ -66,8 +75,10 @@ try:
 
 finally:
     # 4. Drop the table. For a managed table this also removes the data.
-    hwc.dropTable(FQ_TABLE, True, True)
+    hwc.setDatabase(DB)
+    hwc.dropTable(TABLE, True, True)
     print("Dropped {}".format(FQ_TABLE))
+    hwc.setDatabase("default")                   # don't sit in the database we're about to drop
 
     # 5. Drop the database, but only if we created it. cascade=False: if something else
     #    put tables in it, the drop fails and the database is left alone.
