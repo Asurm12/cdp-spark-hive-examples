@@ -1,6 +1,7 @@
 """
 External Hive table lifecycle with plain Spark SQL:
-create external table -> insert a row -> select -> drop table -> clean up data.
+create external table -> insert a row -> select -> drop table -> clean up data -> drop database
+(the database is only dropped if this script created it).
 
 Works unchanged on:
   * Spark 2 (CDP 7.1.9)  -> submit with `spark-submit`
@@ -37,6 +38,9 @@ spark = (SparkSession.builder
          .getOrCreate())
 print("Spark version: {}".format(spark.version))
 
+# Remember whether the database already existed, so we never drop one we didn't create.
+db_existed = DB in [d.name for d in spark.catalog.listDatabases()]
+
 try:
     spark.sql("CREATE DATABASE IF NOT EXISTS {}".format(DB))
 
@@ -67,4 +71,15 @@ finally:
     spark.sql("DROP TABLE IF EXISTS {}".format(FQ_TABLE))
     delete_hdfs_path(spark, LOCATION)
     print("Dropped {}".format(FQ_TABLE))
+
+    # 5. Drop the database, but only if we created it. No CASCADE: if something else
+    #    put tables in it, the drop fails and the database is left alone.
+    if db_existed:
+        print("Database {} already existed before this run, leaving it in place".format(DB))
+    else:
+        try:
+            spark.sql("DROP DATABASE IF EXISTS {}".format(DB))
+            print("Dropped database {}".format(DB))
+        except Exception as e:
+            print("Could not drop database {}: {}".format(DB, e))
     spark.stop()

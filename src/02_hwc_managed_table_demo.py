@@ -1,6 +1,7 @@
 """
 Hive managed (ACID) table lifecycle through the Hive Warehouse Connector (HWC):
-create managed table -> insert (SQL and DataFrame write) -> select -> drop.
+create managed table -> insert (SQL and DataFrame write) -> select -> drop table -> drop database
+(the database is only dropped if this script created it).
 
 Works on:
   * Spark 2 (CDP 7.1.9)  -> jar/zip from /opt/cloudera/parcels/CDH/lib/hive_warehouse_connector/
@@ -25,6 +26,9 @@ spark = (SparkSession.builder
 print("Spark version: {}".format(spark.version))
 
 hwc = HiveWarehouseSession.session(spark).build()
+
+# Remember whether the database already existed, so we never drop one we didn't create.
+db_existed = DB in [d.name for d in spark.catalog.listDatabases()]
 
 try:
     hwc.executeUpdate("CREATE DATABASE IF NOT EXISTS {}".format(DB))
@@ -64,5 +68,16 @@ finally:
     # 4. Drop the table. For a managed table this also removes the data.
     hwc.dropTable(FQ_TABLE, True, True)
     print("Dropped {}".format(FQ_TABLE))
+
+    # 5. Drop the database, but only if we created it. cascade=False: if something else
+    #    put tables in it, the drop fails and the database is left alone.
+    if db_existed:
+        print("Database {} already existed before this run, leaving it in place".format(DB))
+    else:
+        try:
+            hwc.dropDatabase(DB, True, False)    # ifExists=True, cascade=False
+            print("Dropped database {}".format(DB))
+        except Exception as e:
+            print("Could not drop database {}: {}".format(DB, e))
     hwc.close()
     spark.stop()
